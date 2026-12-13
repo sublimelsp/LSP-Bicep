@@ -4,16 +4,17 @@ from LSP.plugin import ClientConfig
 from LSP.plugin import LspPlugin
 from LSP.plugin import OnPreStartContext
 from LSP.plugin import PluginStartError
+from lsp_utils import download_and_extract_github_asset
+from lsp_utils import InstallDirectory
 from typing import final
 from typing_extensions import override
-from urllib.request import urlretrieve
-from zipfile import ZipFile
 import re
 import shutil
 import subprocess
 
 VERSION = "v0.48.1"
-URL = "https://github.com/Azure/bicep/releases/download/{0}/bicep-langserver.zip"
+REPOSITORY = "Azure/bicep"
+ASSET = "bicep-langserver.zip"
 DOTNET_MIN_MAJOR = 10
 
 
@@ -24,41 +25,39 @@ class Bicep(LspPlugin):
     def on_pre_start_async(cls, context: OnPreStartContext) -> None:
         # Check dotnet first, so that a missing or old .NET is reported before the 65 MB server is downloaded.
         context.variables["dotnet_executable"] = cls.check_dotnet(context.configuration)
-        if cls.needs_update_or_installation():
+        install_dir = InstallDirectory(cls.plugin_storage_path, "server", VERSION)
+        try:
+            server_dir = install_dir.install(
+                lambda path: download_and_extract_github_asset(REPOSITORY, VERSION, ASSET, path)
+            )
+        except Exception as ex:
+            raise PluginStartError(f"Failed to install the Bicep language server: {ex}") from ex
+        context.variables["server_path"] = str(server_dir / "Bicep.LangServer.dll")
+        cls.remove_legacy_installation()
+
+    @classmethod
+    def remove_legacy_installation(cls) -> None:
+        """Remove the server that previous releases extracted directly into the package storage."""
+        storage_path = cls.plugin_storage_path
+        version_file = storage_path / "VERSION"
+        if not version_file.is_file():
+            return
+        install_dir_pattern = re.compile(r"server-[0-9a-f]{8}")
+        removed_all = True
+        for path in storage_path.iterdir():
+            if path == version_file or install_dir_pattern.fullmatch(path.name):
+                continue
             try:
-                cls.install_or_update()
-            except Exception as ex:
-                raise PluginStartError(f"Failed to install the Bicep language server: {ex}")
-
-    @classmethod
-    def needs_update_or_installation(cls) -> bool:
-        try:
-            if VERSION == cls.installed_version_str():
-                return False
-        except Exception:
-            pass
-        return True
-
-    @classmethod
-    def installed_version_str(cls) -> str:
-        with (cls.plugin_storage_path / "VERSION").open("r") as f:
-            return f.readline().strip()
-
-    @classmethod
-    def install_or_update(cls) -> None:
-        basedir = cls.plugin_storage_path
-        shutil.rmtree(basedir, ignore_errors=True)
-        basedir.mkdir(parents=True, exist_ok=True)
-        zipfile = basedir / "biceplangserver.zip"
-        try:
-            urlretrieve(URL.format(VERSION), zipfile)
-            with ZipFile(zipfile, "r") as f:
-                f.extractall(basedir)
-            zipfile.unlink()
-            (basedir / "VERSION").write_text(VERSION)
-        except Exception:
-            shutil.rmtree(basedir, ignore_errors=True)
-            raise
+                if path.is_dir():
+                    shutil.rmtree(path)
+                else:
+                    path.unlink()
+            except OSError:
+                removed_all = False
+        # The VERSION file goes last, so that files still locked by a running server (on Windows) are retried on the
+        # next start.
+        if removed_all:
+            version_file.unlink()
 
     @classmethod
     def check_dotnet(cls, configuration: ClientConfig) -> str:
