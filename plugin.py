@@ -12,7 +12,7 @@ import re
 import shutil
 import subprocess
 
-VERSION = "v0.48.1"
+VERSION = "v0.49.2"
 REPOSITORY = "Azure/bicep"
 ASSET = "bicep-langserver.zip"
 DOTNET_MIN_MAJOR = 10
