@@ -5,7 +5,7 @@
 	"dotnet_executable": null,
 
 	// The command we will execute to start the language server subprocess.
-	"command": ["${dotnet_executable}", "${storage_path}/LSP-Bicep/Bicep.LangServer.dll"],
+	"command": ["${dotnet_executable}", "${server_path}"],
 
 	// We start this language server when we open a bicep file.
 	"selector": "source.bicep",
